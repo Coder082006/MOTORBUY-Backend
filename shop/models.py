@@ -119,5 +119,60 @@ class ShopPayment(models.Model):
         return f'Payment for order #{self.order_id} - {self.amount}'
 
 
+class CartItem(models.Model):
+    customer_account = models.ForeignKey(
+        CustomerAccount,
+        on_delete=models.CASCADE,
+        related_name='cart_items',
+    )
+    motorbike = models.ForeignKey(
+        Motorbike,
+        on_delete=models.CASCADE,
+        related_name='cart_items',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        unique_together = ['customer_account', 'motorbike']
+
+    def __str__(self):
+        return f'{self.customer_account.crm_customer.full_name} cart - {self.motorbike}'
+
+
+class ProductReview(models.Model):
+    customer_account = models.ForeignKey(
+        CustomerAccount,
+        on_delete=models.CASCADE,
+        related_name='reviews',
+    )
+    crm_customer = models.ForeignKey(
+        Customer,
+        on_delete=models.CASCADE,
+        related_name='shop_reviews',
+    )
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='review',
+    )
+    motorbike = models.ForeignKey(
+        Motorbike,
+        on_delete=models.CASCADE,
+        related_name='shop_reviews',
+    )
+    rating = models.PositiveSmallIntegerField()
+    comment = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Review {self.rating}/5 for order #{self.order_id}'
+
+
 
 

@@ -10,7 +10,7 @@ from inventory.models import Motorbike
 from inventory.serializers import MotorbikeModelSerializer
 from sales.models import Lead, Sale
 
-from .models import CustomerAccount, Order, ShopPayment
+from .models import CartItem, CustomerAccount, Order, ProductReview, ShopPayment
 
 
 CustomUser = get_user_model()
@@ -158,13 +158,75 @@ class ShopProfileSerializer(serializers.ModelSerializer):
         return instance
 
 
+class ProductReviewSerializer(serializers.ModelSerializer):
+    customer_name = serializers.ReadOnlyField(source='crm_customer.full_name')
+    motorbike_name = serializers.SerializerMethodField()
+
+    def get_motorbike_name(self, obj):
+        return str(obj.motorbike.model)
+
+    class Meta:
+        model = ProductReview
+        fields = [
+            'id',
+            'order',
+            'motorbike',
+            'motorbike_name',
+            'customer_name',
+            'rating',
+            'comment',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'order', 'motorbike', 'motorbike_name', 'customer_name', 'created_at', 'updated_at']
+
+    def validate_rating(self, value):
+        if value < 1 or value > 5:
+            raise serializers.ValidationError('Rating must be between 1 and 5.')
+        return value
+
+
 class ShopProductSerializer(serializers.ModelSerializer):
     model_detail = MotorbikeModelSerializer(source='model', read_only=True)
+    reviews = serializers.SerializerMethodField()
+    average_rating = serializers.SerializerMethodField()
+
+    def get_reviews(self, obj):
+        queryset = obj.shop_reviews.select_related('crm_customer', 'motorbike__model')[:5]
+        return ProductReviewSerializer(queryset, many=True, context=self.context).data
+
+    def get_average_rating(self, obj):
+        reviews = list(obj.shop_reviews.all())
+        if not reviews:
+            return None
+        return round(sum(review.rating for review in reviews) / len(reviews), 1)
 
     class Meta:
         model = Motorbike
-        fields = ['id', 'model_detail', 'color', 'year', 'price', 'status', 'image', 'notes']
+        fields = ['id', 'model_detail', 'color', 'year', 'price', 'status', 'image', 'notes', 'average_rating', 'reviews']
         read_only_fields = fields
+
+
+class CartItemSerializer(serializers.ModelSerializer):
+    motorbike_detail = ShopProductSerializer(source='motorbike', read_only=True)
+
+    class Meta:
+        model = CartItem
+        fields = ['id', 'motorbike', 'motorbike_detail', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'motorbike_detail', 'created_at', 'updated_at']
+
+    def validate_motorbike(self, value):
+        if value.status != Motorbike.Status.AVAILABLE:
+            raise serializers.ValidationError('This motorbike is not available for cart.')
+        return value
+
+    def create(self, validated_data):
+        account = self.context['request'].user.customer_account
+        item, _ = CartItem.objects.get_or_create(
+            customer_account=account,
+            motorbike=validated_data['motorbike'],
+        )
+        return item
 
 
 class ShopPaymentSerializer(serializers.ModelSerializer):
@@ -192,6 +254,7 @@ class ShopOrderSerializer(serializers.ModelSerializer):
     motorbike_detail = ShopProductSerializer(source='motorbike', read_only=True)
     customer_name = serializers.ReadOnlyField(source='crm_customer.full_name')
     payments = ShopPaymentSerializer(many=True, read_only=True)
+    review = ProductReviewSerializer(read_only=True)
 
     def get_motorbike_name(self, obj):
         return str(obj.motorbike.model)
@@ -216,6 +279,7 @@ class ShopOrderSerializer(serializers.ModelSerializer):
             'phone',
             'notes',
             'payments',
+            'review',
             'created_at',
             'updated_at',
         ]
@@ -231,7 +295,7 @@ class ShopOrderSerializer(serializers.ModelSerializer):
         request = self.context['request']
         account = request.user.customer_account
         motorbike = validated_data['motorbike']
-        validated_data.pop('payment_method', None)
+        payment_method = validated_data.pop('payment_method', Order.PaymentMethod.DEMO)
         last_order = (
             Order.objects.filter(customer_account=account)
             .order_by('-customer_order_number')
@@ -243,21 +307,13 @@ class ShopOrderSerializer(serializers.ModelSerializer):
             crm_customer=account.crm_customer,
             customer_order_number=next_number,
             total_amount=motorbike.price,
-            status=Order.Status.PAID_DEMO,
-            payment_method=Order.PaymentMethod.DEMO,
-            transaction_id=f"DEMO-{uuid4().hex[:8].upper()}",
+            status=Order.Status.PENDING,
+            payment_method=payment_method,
             **validated_data,
         )
-        ShopPayment.objects.create(
-            order=order,
-            amount=motorbike.price,
-            method=Order.PaymentMethod.DEMO,
-            status=ShopPayment.Status.CONFIRMED,
-            raw_response={'demo': True, 'transaction_id': order.transaction_id},
-        )
-        ensure_crm_sale_for_order(order)
-        send_sms_confirmation(order)
-        send_email_confirmation(order)
+        motorbike.status = Motorbike.Status.RESERVED
+        motorbike.save(update_fields=['status', 'updated_at'])
+        CartItem.objects.filter(customer_account=account, motorbike=motorbike).delete()
         return order
 
 

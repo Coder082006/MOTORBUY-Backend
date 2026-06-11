@@ -8,7 +8,7 @@ from customers.models import Customer
 from inventory.models import Motorbike, MotorbikeModel
 from sales.models import Lead, Sale
 
-from .models import CustomerAccount, Order
+from .models import CartItem, CustomerAccount, Order, ProductReview
 
 
 User = get_user_model()
@@ -115,13 +115,23 @@ class ShopApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.available_bike.refresh_from_db()
-        self.assertEqual(self.available_bike.status, Motorbike.Status.SOLD)
+        self.assertEqual(self.available_bike.status, Motorbike.Status.RESERVED)
         self.assertEqual(Order.objects.count(), 1)
         order = Order.objects.get()
         self.assertEqual(order.customer_order_number, 1)
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertEqual(order.payment_method, Order.PaymentMethod.MPESA)
+        self.assertEqual(order.transaction_id, '')
+        self.assertEqual(Lead.objects.count(), 0)
+        self.assertEqual(Sale.objects.count(), 0)
+
+        payment_response = self.client.post(f'/api/shop/orders/{order.id}/complete-demo-payment/', {'phone': '255700000001'}, format='json')
+        self.assertEqual(payment_response.status_code, status.HTTP_200_OK, payment_response.data)
+        order.refresh_from_db()
+        self.available_bike.refresh_from_db()
         self.assertEqual(order.status, Order.Status.PAID_DEMO)
-        self.assertEqual(order.payment_method, Order.PaymentMethod.DEMO)
         self.assertTrue(order.transaction_id.startswith('DEMO-'))
+        self.assertEqual(self.available_bike.status, Motorbike.Status.SOLD)
         self.assertEqual(Lead.objects.count(), 1)
         self.assertEqual(Sale.objects.count(), 1)
         sale = Sale.objects.get()
@@ -213,7 +223,7 @@ class ShopApiTests(APITestCase):
         self.register_customer('first@example.com')
         first = User.objects.get(username='first@example.com')
         self.auth(first)
-        self.client.post(
+        order_response = self.client.post(
             '/api/shop/orders/',
             {
                 'motorbike': self.available_bike.id,
@@ -234,7 +244,7 @@ class ShopApiTests(APITestCase):
         self.register_customer()
         customer = User.objects.get(username='customer@example.com')
         self.auth(customer)
-        self.client.post(
+        order_response = self.client.post(
             '/api/shop/orders/',
             {
                 'motorbike': self.available_bike.id,
@@ -253,7 +263,7 @@ class ShopApiTests(APITestCase):
         self.register_customer()
         customer = User.objects.get(username='customer@example.com')
         self.auth(customer)
-        self.client.post(
+        order_response = self.client.post(
             '/api/shop/orders/',
             {
                 'motorbike': self.available_bike.id,
@@ -263,6 +273,7 @@ class ShopApiTests(APITestCase):
             },
             format='json',
         )
+        self.client.post(f"/api/shop/orders/{order_response.data['id']}/complete-demo-payment/", {'phone': '255700000001'}, format='json')
         self.auth(self.staff)
         response = self.client.get('/api/sales/')
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -270,6 +281,53 @@ class ShopApiTests(APITestCase):
         sale = response.data['results'][0]
         self.assertEqual(sale['customer_name'], 'Jane Buyer')
         self.assertIn('Boxer', sale['motorbike_name'])
+
+    def test_customer_can_add_to_cart_and_remove_item(self):
+        self.register_customer()
+        user = User.objects.get(username='customer@example.com')
+        self.auth(user)
+        response = self.client.post('/api/shop/cart/', {'motorbike': self.available_bike.id}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(CartItem.objects.count(), 1)
+
+        list_response = self.client.get('/api/shop/cart/')
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK, list_response.data)
+        self.assertEqual(list_response.data['count'], 1)
+
+        delete_response = self.client.delete(f"/api/shop/cart/{response.data['id']}/")
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(CartItem.objects.count(), 0)
+
+    def test_customer_can_confirm_received_and_review_delivered_order(self):
+        self.register_customer()
+        user = User.objects.get(username='customer@example.com')
+        self.auth(user)
+        order_response = self.client.post(
+            '/api/shop/orders/',
+            {
+                'motorbike': self.available_bike.id,
+                'payment_method': Order.PaymentMethod.CASH,
+                'delivery_address': 'Main road',
+                'phone': '255700000001',
+            },
+            format='json',
+        )
+        self.assertEqual(order_response.status_code, status.HTTP_201_CREATED, order_response.data)
+        order_id = order_response.data['id']
+        self.client.post(f'/api/shop/orders/{order_id}/complete-demo-payment/', {'phone': '255700000001'}, format='json')
+
+        received_response = self.client.post(f'/api/shop/orders/{order_id}/confirm-received/', {}, format='json')
+        self.assertEqual(received_response.status_code, status.HTTP_200_OK, received_response.data)
+        self.assertEqual(received_response.data['status'], Order.Status.DELIVERED)
+
+        review_response = self.client.post(
+            f'/api/shop/orders/{order_id}/review/',
+            {'rating': 5, 'comment': 'Smooth purchase and delivery.'},
+            format='json',
+        )
+        self.assertEqual(review_response.status_code, status.HTTP_200_OK, review_response.data)
+        self.assertEqual(ProductReview.objects.count(), 1)
+        self.assertEqual(review_response.data['rating'], 5)
     def test_customer_me_returns_onboarding_fields(self):
         self.register_customer()
         user = User.objects.get(username='customer@example.com')

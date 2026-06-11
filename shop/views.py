@@ -14,8 +14,10 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from inventory.models import Motorbike
 from users.permissions import IsAdminUser, IsCustomerUser, IsStaffUser
 
-from .models import Order, ShopPayment
+from .models import CartItem, Order, ProductReview, ShopPayment
 from .serializers import (
+    CartItemSerializer,
+    ProductReviewSerializer,
     ShopLoginSerializer,
     ShopOrderSerializer,
     ShopProductSerializer,
@@ -108,6 +110,32 @@ class ShopProductDetailView(generics.RetrieveAPIView):
         return Motorbike.objects.select_related('model').all()
 
 
+class ShopCartListCreateView(generics.ListCreateAPIView):
+    serializer_class = CartItemSerializer
+    permission_classes = [IsAuthenticated, IsCustomerUser]
+
+    def get_queryset(self):
+        return CartItem.objects.select_related(
+            'customer_account',
+            'motorbike',
+            'motorbike__model',
+        ).filter(customer_account__user=self.request.user)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['request'] = self.request
+        return context
+
+
+class ShopCartItemDetailView(generics.DestroyAPIView):
+    serializer_class = CartItemSerializer
+    permission_classes = [IsAuthenticated, IsCustomerUser]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return CartItem.objects.filter(customer_account__user=self.request.user)
+
+
 class ShopOrderListCreateView(generics.ListCreateAPIView):
     serializer_class = ShopOrderSerializer
     permission_classes = [IsAuthenticated, IsCustomerUser]
@@ -143,6 +171,80 @@ class ShopOrderDetailView(generics.RetrieveAPIView):
             'motorbike',
             'motorbike__model',
         ).prefetch_related('payments').filter(customer_account__user=self.request.user)
+
+
+class ShopOrderConfirmReceivedView(APIView):
+    permission_classes = [IsAuthenticated, IsCustomerUser]
+
+    def post(self, request, id):
+        try:
+            order = Order.objects.get(id=id, customer_account__user=request.user)
+        except Order.DoesNotExist:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if order.status == Order.Status.CANCELLED:
+            return Response({'detail': 'Cancelled orders cannot be confirmed.'}, status=status.HTTP_400_BAD_REQUEST)
+        if order.status not in [
+            Order.Status.PAID,
+            Order.Status.PAID_DEMO,
+            Order.Status.PROCESSING,
+            Order.Status.OUT_FOR_DELIVERY,
+            Order.Status.DELIVERED,
+        ]:
+            return Response({'detail': 'This order cannot be marked received yet.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if order.status != Order.Status.DELIVERED:
+            order.status = Order.Status.DELIVERED
+            order.save(update_fields=['status', 'updated_at'])
+
+        return Response(ShopOrderSerializer(order, context={'request': request}).data, status=status.HTTP_200_OK)
+
+
+class ShopOrderReviewView(APIView):
+    permission_classes = [IsAuthenticated, IsCustomerUser]
+
+    def post(self, request, id):
+        try:
+            order = Order.objects.select_related('customer_account', 'crm_customer', 'motorbike').get(
+                id=id,
+                customer_account__user=request.user,
+            )
+        except Order.DoesNotExist:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if order.status != Order.Status.DELIVERED:
+            return Response({'detail': 'You can review this motorbike after delivery is confirmed.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = ProductReviewSerializer(
+            data=request.data,
+            context={'request': request},
+        )
+        serializer.is_valid(raise_exception=True)
+        review, _ = ProductReview.objects.update_or_create(
+            order=order,
+            defaults={
+                'customer_account': order.customer_account,
+                'crm_customer': order.crm_customer,
+                'motorbike': order.motorbike,
+                'rating': serializer.validated_data['rating'],
+                'comment': serializer.validated_data.get('comment', ''),
+            },
+        )
+        return Response(ProductReviewSerializer(review, context={'request': request}).data, status=status.HTTP_200_OK)
+
+
+class ShopProductReviewListView(generics.ListAPIView):
+    serializer_class = ProductReviewSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get_queryset(self):
+        return ProductReview.objects.select_related(
+            'customer_account',
+            'crm_customer',
+            'motorbike',
+            'motorbike__model',
+        ).filter(motorbike_id=self.kwargs['id'])
 
 class ShopOrderCompleteDemoPaymentView(APIView):
     permission_classes = [IsAuthenticated, IsCustomerUser]
