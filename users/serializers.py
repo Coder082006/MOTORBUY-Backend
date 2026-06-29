@@ -6,7 +6,14 @@ CustomUser = get_user_model()
 
 
 class UserSerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
     is_staff = serializers.BooleanField(read_only=True)
+
+    def get_role(self, obj):
+        if obj.is_superuser:
+            return 'admin'
+        return obj.role
+
     class Meta:
         model = CustomUser
         fields = [

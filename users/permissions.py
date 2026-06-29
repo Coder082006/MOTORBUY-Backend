@@ -20,7 +20,11 @@ class IsCustomerUser(BasePermission):
 
 class IsAdminUser(BasePermission):
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and request.user.role == 'admin')
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and (request.user.role == 'admin' or request.user.is_superuser)
+        )
 
 
 class IsAdminOrSales(BasePermission):
@@ -53,6 +57,6 @@ class IsOwnerOrAdmin(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
-            and (request.user.role == 'admin' or obj == request.user)
+            and (request.user.role == 'admin' or request.user.is_superuser or obj == request.user)
         )
 
