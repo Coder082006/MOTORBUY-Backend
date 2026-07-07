@@ -190,6 +190,7 @@ class ShopProductSerializer(serializers.ModelSerializer):
     model_detail = MotorbikeModelSerializer(source='model', read_only=True)
     reviews = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
+    available_stock = serializers.SerializerMethodField()
 
     def get_reviews(self, obj):
         queryset = obj.shop_reviews.select_related('crm_customer', 'motorbike__model')[:5]
@@ -201,9 +202,12 @@ class ShopProductSerializer(serializers.ModelSerializer):
             return None
         return round(sum(review.rating for review in reviews) / len(reviews), 1)
 
+    def get_available_stock(self, obj):
+        return obj.stock_quantity if obj.status == Motorbike.Status.AVAILABLE else 0
+
     class Meta:
         model = Motorbike
-        fields = ['id', 'model_detail', 'color', 'year', 'price', 'status', 'image', 'notes', 'average_rating', 'reviews']
+        fields = ['id', 'model_detail', 'color', 'year', 'price', 'stock_quantity', 'available_stock', 'status', 'image', 'notes', 'average_rating', 'reviews']
         read_only_fields = fields
 
 
@@ -212,20 +216,39 @@ class CartItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CartItem
-        fields = ['id', 'motorbike', 'motorbike_detail', 'created_at', 'updated_at']
+        fields = ['id', 'motorbike', 'motorbike_detail', 'quantity', 'created_at', 'updated_at']
         read_only_fields = ['id', 'motorbike_detail', 'created_at', 'updated_at']
 
     def validate_motorbike(self, value):
-        if value.status != Motorbike.Status.AVAILABLE:
+        if value.status != Motorbike.Status.AVAILABLE or value.stock_quantity <= 0:
             raise serializers.ValidationError('This motorbike is not available for cart.')
         return value
 
+    def validate_quantity(self, value):
+        if value < 1:
+            raise serializers.ValidationError('Quantity must be at least 1.')
+        return value
+
+    def validate(self, attrs):
+        motorbike = attrs.get('motorbike') or getattr(self.instance, 'motorbike', None)
+        quantity = attrs.get('quantity') or getattr(self.instance, 'quantity', 1)
+        if motorbike and quantity > motorbike.stock_quantity:
+            raise serializers.ValidationError({
+                'quantity': f'Only {motorbike.stock_quantity} unit(s) are available.'
+            })
+        return attrs
+
     def create(self, validated_data):
         account = self.context['request'].user.customer_account
+        quantity = validated_data.get('quantity', 1)
         item, _ = CartItem.objects.get_or_create(
             customer_account=account,
             motorbike=validated_data['motorbike'],
+            defaults={'quantity': quantity},
         )
+        if not _:
+            item.quantity = min(item.quantity + quantity, item.motorbike.stock_quantity)
+            item.save(update_fields=['quantity', 'updated_at'])
         return item
 
 
@@ -266,6 +289,7 @@ class ShopOrderSerializer(serializers.ModelSerializer):
             'motorbike',
             'motorbike_detail',
             'motorbike_name',
+            'quantity',
             'customer_order_number',
             'customer_name',
             'status',
@@ -286,15 +310,30 @@ class ShopOrderSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'status', 'total_amount', 'amount', 'customer_order_number', 'transaction_id', 'customer_name', 'created_at', 'updated_at']
 
     def validate_motorbike(self, value):
-        if value.status != Motorbike.Status.AVAILABLE:
+        if value.status != Motorbike.Status.AVAILABLE or value.stock_quantity <= 0:
             raise serializers.ValidationError('This motorbike is not available for ordering.')
         return value
+
+    def validate_quantity(self, value):
+        if value < 1:
+            raise serializers.ValidationError('Quantity must be at least 1.')
+        return value
+
+    def validate(self, attrs):
+        motorbike = attrs.get('motorbike')
+        quantity = attrs.get('quantity', 1)
+        if motorbike and quantity > motorbike.stock_quantity:
+            raise serializers.ValidationError({
+                'quantity': f'Only {motorbike.stock_quantity} unit(s) are available.'
+            })
+        return attrs
 
     @transaction.atomic
     def create(self, validated_data):
         request = self.context['request']
         account = request.user.customer_account
         motorbike = validated_data['motorbike']
+        quantity = validated_data.get('quantity', 1)
         payment_method = validated_data.pop('payment_method', Order.PaymentMethod.DEMO)
         last_order = (
             Order.objects.filter(customer_account=account)
@@ -306,13 +345,17 @@ class ShopOrderSerializer(serializers.ModelSerializer):
             customer_account=account,
             crm_customer=account.crm_customer,
             customer_order_number=next_number,
-            total_amount=motorbike.price,
+            total_amount=motorbike.price * quantity,
             status=Order.Status.PENDING,
             payment_method=payment_method,
             **validated_data,
         )
-        motorbike.status = Motorbike.Status.RESERVED
-        motorbike.save(update_fields=['status', 'updated_at'])
+        motorbike.stock_quantity = max(motorbike.stock_quantity - quantity, 0)
+        if motorbike.stock_quantity <= 0:
+            motorbike.status = Motorbike.Status.RESERVED
+            motorbike.save(update_fields=['stock_quantity', 'status', 'updated_at'])
+        else:
+            motorbike.save(update_fields=['stock_quantity', 'updated_at'])
         CartItem.objects.filter(customer_account=account, motorbike=motorbike).delete()
         return order
 
@@ -336,9 +379,10 @@ class StaffOrderSerializer(serializers.ModelSerializer):
         previous_status = instance.status
         instance = super().update(instance, validated_data)
         if instance.status == Order.Status.CANCELLED and previous_status != Order.Status.CANCELLED:
-            if instance.motorbike.status == Motorbike.Status.RESERVED:
+            instance.motorbike.stock_quantity += instance.quantity
+            if instance.motorbike.status in [Motorbike.Status.RESERVED, Motorbike.Status.SOLD]:
                 instance.motorbike.status = Motorbike.Status.AVAILABLE
-                instance.motorbike.save(update_fields=['status', 'updated_at'])
+            instance.motorbike.save(update_fields=['stock_quantity', 'status', 'updated_at'])
         return instance
 
 def crm_payment_method_for_order(order):
@@ -362,7 +406,7 @@ def ensure_crm_sale_for_order(order):
         bike_interested=order.motorbike,
         defaults={
             'stage': Lead.Stage.CLOSED_WON,
-            'notes': f'Online order #{order.customer_order_number} created from shop checkout.',
+        'notes': f'Online order #{order.customer_order_number} created from shop checkout. Quantity: {order.quantity}.',
         },
     )
     if lead.stage != Lead.Stage.CLOSED_WON:
@@ -383,7 +427,7 @@ def ensure_crm_sale_for_order(order):
             ),
         },
     )
-    if created or order.motorbike.status != Motorbike.Status.SOLD:
+    if order.motorbike.stock_quantity <= 0 and (created or order.motorbike.status != Motorbike.Status.SOLD):
         order.motorbike.status = Motorbike.Status.SOLD
         order.motorbike.save(update_fields=['status', 'updated_at'])
     return sale

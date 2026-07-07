@@ -1,5 +1,7 @@
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils import timezone
 
 
 class CustomUser(AbstractUser):
@@ -65,4 +67,30 @@ class CustomUser(AbstractUser):
     @property
     def is_service(self):
         return self.role == self.Role.SERVICE
+
+
+class LoginOTP(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='login_otps',
+    )
+    challenge_token = models.CharField(max_length=64, unique=True)
+    code_hash = models.CharField(max_length=128)
+    purpose = models.CharField(max_length=30, default='login')
+    delivery = models.CharField(max_length=20, default='email')
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    @property
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    @property
+    def is_used(self):
+        return self.used_at is not None
 

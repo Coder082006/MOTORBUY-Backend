@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .auth_otp import otp_challenge_response, verify_login_otp
 from .models import CustomUser
 from .permissions import IsAdminUser
 from .serializers import ChangePasswordSerializer, RegisterSerializer, UserSerializer
@@ -61,15 +62,26 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        refresh = RefreshToken.for_user(user)
-        return Response(
-            {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-                'user': UserSerializer(user, context={'request': request}).data,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return otp_challenge_response(user)
+
+
+class VerifyLoginOTPView(APIView):
+    """POST /api/auth/verify-otp/ - verify staff login OTP and return JWT tokens."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        response = verify_login_otp(request)
+        if response.status_code != status.HTTP_200_OK:
+            return response
+
+        user_role = response.data.get('user', {}).get('role')
+        if user_role == CustomUser.Role.CUSTOMER:
+            return Response(
+                {'detail': 'Use customer shop login for customer accounts.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return response
 
 
 class LogoutView(APIView):

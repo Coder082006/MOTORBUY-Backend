@@ -18,6 +18,7 @@ from .views import (
     ShopProductReviewListView,
     ShopProfileView,
     ShopRegisterView,
+    ShopVerifyLoginOTPView,
     StaffOrderDetailView,
     StaffOrderListView,
 )
@@ -25,6 +26,7 @@ from .views import (
 urlpatterns = [
     path('shop/auth/register/', ShopRegisterView.as_view(), name='shop_auth_register'),
     path('shop/auth/login/', ShopLoginView.as_view(), name='shop_auth_login'),
+    path('shop/auth/verify-otp/', ShopVerifyLoginOTPView.as_view(), name='shop_auth_verify_login_otp'),
     path('shop/auth/logout/', ShopLogoutView.as_view(), name='shop_auth_logout'),
     path('shop/auth/token/refresh/', TokenRefreshView.as_view(), name='shop_auth_token_refresh'),
     path('shop/auth/profile/', ShopProfileView.as_view(), name='shop_auth_profile'),

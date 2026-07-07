@@ -12,12 +12,14 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from inventory.models import Motorbike
+from users.auth_otp import otp_challenge_response, verify_login_otp
 from users.permissions import IsAdminUser, IsCustomerUser, IsStaffUser
 
 from .models import CartItem, Order, ProductReview, ShopPayment
 from .serializers import (
     CartItemSerializer,
     ProductReviewSerializer,
+    ShopCustomerSerializer,
     ShopLoginSerializer,
     ShopOrderSerializer,
     ShopProductSerializer,
@@ -52,7 +54,15 @@ class ShopLoginView(APIView):
     def post(self, request):
         serializer = ShopLoginSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
-        return Response(token_response(serializer.validated_data['user'], request))
+        return otp_challenge_response(serializer.validated_data['user'])
+
+
+class ShopVerifyLoginOTPView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        return verify_login_otp(request, customer_serializer=ShopCustomerSerializer)
 
 
 class ShopLogoutView(APIView):
@@ -127,7 +137,7 @@ class ShopCartListCreateView(generics.ListCreateAPIView):
         return context
 
 
-class ShopCartItemDetailView(generics.DestroyAPIView):
+class ShopCartItemDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = CartItemSerializer
     permission_classes = [IsAuthenticated, IsCustomerUser]
     lookup_field = 'id'

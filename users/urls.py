@@ -9,11 +9,13 @@ from .views import (
     RegisterView,
     UserDetailView,
     UserListView,
+    VerifyLoginOTPView,
 )
 
 
 urlpatterns = [
     path('auth/login/', LoginView.as_view(), name='login'),
+    path('auth/verify-otp/', VerifyLoginOTPView.as_view(), name='verify_login_otp'),
     path('auth/logout/', LogoutView.as_view(), name='logout'),
     path('auth/register/', RegisterView.as_view(), name='register'),
     path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),

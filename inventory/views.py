@@ -1,4 +1,5 @@
 from rest_framework import filters, generics
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from users.permissions import IsStaffUser
 
@@ -19,6 +20,7 @@ class MotorbikeListCreateView(generics.ListCreateAPIView):
 
     serializer_class = MotorbikeSerializer
     permission_classes = [IsAuthenticated, IsStaffUser]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['model__brand', 'model__model_name', 'color', 'chassis_number']
     ordering_fields = ['price', 'created_at', 'status']
@@ -45,6 +47,7 @@ class MotorbikeDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Motorbike.objects.select_related('model', 'added_by').all()
     serializer_class = MotorbikeSerializer
     permission_classes = [IsAuthenticated, IsStaffUser]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
     lookup_field = 'id'
 
 

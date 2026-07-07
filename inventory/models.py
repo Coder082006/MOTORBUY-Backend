@@ -38,6 +38,7 @@ class Motorbike(models.Model):
     chassis_number = models.CharField(max_length=50, unique=True)
     engine_number = models.CharField(max_length=50, unique=True)
     price = models.DecimalField(max_digits=12, decimal_places=2)
+    stock_quantity = models.PositiveIntegerField(default=1)
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

@@ -182,7 +182,18 @@ MPESA_SHORTCODE = 'your_shortcode'
 MPESA_PASSKEY = 'your_passkey'
 MPESA_CALLBACK_URL = 'https://yourdomain.com/api/financing/mpesa/callback/'
 
-AFRICASTALKING_USERNAME = 'your_username'
-AFRICASTALKING_API_KEY = 'your_api_key'
-AFRICASTALKING_SENDER_ID = 'MOTOBUY'
+AFRICASTALKING_USERNAME = config('AFRICASTALKING_USERNAME', default='')
+AFRICASTALKING_API_KEY = config('AFRICASTALKING_API_KEY', default='')
+AFRICASTALKING_SENDER_ID = config('AFRICASTALKING_SENDER_ID', default='')
+
+EMAIL_BACKEND = config(
+    'EMAIL_BACKEND',
+    default='django.core.mail.backends.console.EmailBackend',
+)
+EMAIL_HOST = config('EMAIL_HOST', default='')
+EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
+EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
+EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
+EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
+DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='Motorbuy <noreply@motorbuy.local>')
 

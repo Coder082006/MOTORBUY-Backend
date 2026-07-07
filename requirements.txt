@@ -1,2 +1,4 @@
 mysqlclient
 python-decouple
+Pillow
+africastalking

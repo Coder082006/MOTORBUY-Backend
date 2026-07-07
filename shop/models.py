@@ -59,6 +59,7 @@ class Order(models.Model):
         on_delete=models.PROTECT,
         related_name='shop_orders',
     )
+    quantity = models.PositiveIntegerField(default=1)
     customer_order_number = models.PositiveIntegerField(default=1)
     status = models.CharField(
         max_length=30,
@@ -130,6 +131,7 @@ class CartItem(models.Model):
         on_delete=models.CASCADE,
         related_name='cart_items',
     )
+    quantity = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
