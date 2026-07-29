@@ -33,7 +33,7 @@ class Customer(models.Model):
     profile_picture = models.ImageField(
         upload_to='customers/',
         blank=True,
-        null=True,
+        null=True,          
     )
 
     region = models.CharField(max_length=100, blank=True)

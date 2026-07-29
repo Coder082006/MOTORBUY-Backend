@@ -1,4 +1,5 @@
 import base64
+import logging
 from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -31,6 +32,8 @@ from .serializers import (
     send_sms_confirmation,
     token_response,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ShopRegisterView(APIView):
@@ -259,7 +262,6 @@ class ShopProductReviewListView(generics.ListAPIView):
 class ShopOrderCompleteDemoPaymentView(APIView):
     permission_classes = [IsAuthenticated, IsCustomerUser]
 
-    @transaction.atomic
     def post(self, request, id):
         try:
             order = Order.objects.select_related(
@@ -280,22 +282,41 @@ class ShopOrderCompleteDemoPaymentView(APIView):
         if order.status not in [Order.Status.PAID, Order.Status.PAID_DEMO]:
             # TODO: PAYMENT GATEWAY INTEGRATION POINT
             # Replace demo order payment with real payment verification before marking paid
-            order.status = Order.Status.PAID_DEMO
-            order.payment_method = Order.PaymentMethod.DEMO
-            order.transaction_id = order.transaction_id or f"DEMO-{uuid4().hex[:8].upper()}"
-            order.save(update_fields=['status', 'payment_method', 'transaction_id', 'updated_at'])
 
-            ShopPayment.objects.create(
-                order=order,
-                amount=order.total_amount,
-                method=Order.PaymentMethod.DEMO,
-                status=ShopPayment.Status.CONFIRMED,
-                mpesa_phone=request.data.get('phone') or order.phone,
-                raw_response={'demo': True, 'transaction_id': order.transaction_id},
-            )
-            ensure_crm_sale_for_order(order)
-            send_sms_confirmation(order)
-            send_email_confirmation(order)
+            # Commit the paid status + payment record on their own. This MUST NOT be
+            # coupled to the CRM/SMS/email side-effects below: if one of those raised
+            # inside the same transaction, the payment would roll back and the order
+            # would stay "Pending" even though the customer saw a success screen.
+            with transaction.atomic():
+                order.status = Order.Status.PAID_DEMO
+                order.payment_method = Order.PaymentMethod.DEMO
+                order.transaction_id = order.transaction_id or f"DEMO-{uuid4().hex[:8].upper()}"
+                order.save(update_fields=['status', 'payment_method', 'transaction_id', 'updated_at'])
+
+                ShopPayment.objects.create(
+                    order=order,
+                    amount=order.total_amount,
+                    method=Order.PaymentMethod.DEMO,
+                    status=ShopPayment.Status.CONFIRMED,
+                    mpesa_phone=request.data.get('phone') or order.phone,
+                    raw_response={'demo': True, 'transaction_id': order.transaction_id},
+                )
+
+            # Post-payment side-effects. A failure here is logged but never undoes the
+            # payment above, so a paid order can never revert to "Pending".
+            try:
+                with transaction.atomic():
+                    ensure_crm_sale_for_order(order)
+            except Exception:
+                logger.exception("Failed to create CRM sale for paid order #%s", order.id)
+            try:
+                send_sms_confirmation(order)
+            except Exception:
+                logger.exception("Failed to send SMS confirmation for order #%s", order.id)
+            try:
+                send_email_confirmation(order)
+            except Exception:
+                logger.exception("Failed to send email confirmation for order #%s", order.id)
 
         serializer = ShopOrderSerializer(order, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
